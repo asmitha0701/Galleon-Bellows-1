@@ -93,11 +93,87 @@
     ambient: {
       time: 0,
       bubbles: [],
+      airflowParticles: [],
     },
   };
 
   let lastTimestamp = 0;
   let animationFrameId = null;
+  let audioCtx = null;
+
+  function initAudio() {
+    if (audioCtx) {
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return;
+    }
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) {
+        audioCtx = new AudioContextClass();
+      }
+    } catch {
+      audioCtx = null;
+    }
+  }
+
+  function playSound(type) {
+    if (!audioCtx || audioCtx.state !== "running") {
+      return;
+    }
+    try {
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      if (type === "bellows") {
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(75, now + 0.14);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        osc.start(now);
+        osc.stop(now + 0.15);
+      } else if (type === "airflow") {
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(320, now);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.18);
+        gain.gain.setValueAtTime(0.05, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.start(now);
+        osc.stop(now + 0.19);
+      } else if (type === "reversal") {
+        osc.type = "square";
+        osc.frequency.setValueAtTime(260, now);
+        osc.frequency.setValueAtTime(195, now + 0.08);
+        gain.gain.setValueAtTime(0.05, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.start(now);
+        osc.stop(now + 0.19);
+      } else if (type === "warning") {
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(220, now);
+        gain.gain.setValueAtTime(0.05, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+        osc.start(now);
+        osc.stop(now + 0.16);
+      } else if (type === "complete") {
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(440, now);
+        osc.frequency.setValueAtTime(554, now + 0.1);
+        osc.frequency.setValueAtTime(659, now + 0.2);
+        gain.gain.setValueAtTime(0.07, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+        osc.start(now);
+        osc.stop(now + 0.36);
+      }
+    } catch {
+      // Fail silently if audio playback is blocked
+    }
+  }
 
   const input = {
     spaceHeld: false,
@@ -239,6 +315,7 @@
     state.conveyors.speed = cfg.conveyorSpeed;
     state.conveyors.reversalFlashTimer = 0;
     state.ambient.bubbles = createInitialBubbles();
+    state.ambient.airflowParticles = [];
 
     input.spaceHeld = false;
     input.pointerHeld = false;
@@ -314,6 +391,7 @@
     }
     state.level.hasReversed = true;
     state.conveyors.reversalFlashTimer = 0.8;
+    playSound("reversal");
     showFeedback("REVERSAL! Conveyor direction flipped.", "info", 1.8);
   }
 
@@ -344,6 +422,22 @@
       }
 
       if (activatedAny) {
+        playSound("bellows");
+        playSound("airflow");
+        for (const b of state.bellows.items) {
+          if (b.active) {
+            const dir = b.x < 640 ? 1 : -1;
+            for (let i = 0; i < 4; i++) {
+              state.ambient.airflowParticles.push({
+                x: b.x + dir * 50,
+                y: 520 + (i - 1.5) * 3,
+                vx: dir * (120 + i * 18),
+                life: 0.7,
+                maxLife: 0.7,
+              });
+            }
+          }
+        }
         state.gameStatus.pumpsCount += 1;
         if (state.gameStatus.pumpsCount % 3 === 0) {
           reverseConveyors();
@@ -358,6 +452,7 @@
         }
       } else if (state.air.current < AIR_COST_PER_BELLOWS) {
         state.air.lowAirNoticeTimer = 1.6;
+        playSound("warning");
         showFeedback("Low air! Wait for the bladder to refill.", "danger", 1.6);
       }
     }
@@ -492,6 +587,7 @@
         state.air.current = Math.max(0, state.air.current - 10);
         // Fair knockback away from cannon center
         state.player.x += state.player.x < cx ? -55 : 55;
+        playSound("warning");
         showFeedback("Hit by cannon ballast! Watch the rail.", "danger", 1.6);
       }
     }
@@ -606,6 +702,15 @@
         bubble.y -= bubble.speed * dt;
         if (bubble.y < 60) {
           bubble.y = WORLD_HEIGHT - 90;
+        }
+      }
+
+      for (let i = state.ambient.airflowParticles.length - 1; i >= 0; i--) {
+        const p = state.ambient.airflowParticles[i];
+        p.x += p.vx * dt;
+        p.life -= dt;
+        if (p.life <= 0) {
+          state.ambient.airflowParticles.splice(i, 1);
         }
       }
     }
@@ -877,6 +982,14 @@
         ctx.arc(bx, b.y, b.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+
+      for (const p of state.ambient.airflowParticles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = `rgba(140, 224, 255, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
     }
@@ -1713,11 +1826,13 @@
     }
 
     startButton.addEventListener("click", () => {
+      initAudio();
       resetGameState("playing");
       startScreen.classList.add("hidden");
     });
 
     window.addEventListener("keydown", (e) => {
+      initAudio();
       if (e.code === "ArrowLeft" || e.code === "KeyA") {
         input.left = true;
       } else if (e.code === "ArrowRight" || e.code === "KeyD") {
@@ -1744,6 +1859,7 @@
     });
 
     canvas.addEventListener("pointerdown", (e) => {
+      initAudio();
       const worldPos = screenToWorld(e.clientX, e.clientY);
 
       if (
