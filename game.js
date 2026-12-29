@@ -26,10 +26,11 @@
   // Organised game state objects
   const state = {
     gameStatus: {
-      phase: "start", // "start" | "playing" | "paused" | "gameover"
+      phase: "start", // "start" | "playing" | "levelcomplete" | "gameover"
       elapsedTime: 0,
       score: 0,
       pumpsCount: 0,
+      failureReason: "",
       feedback: {
         message: "",
         tone: "info", // "info" | "success" | "warning" | "danger"
@@ -39,8 +40,8 @@
     level: {
       number: 1,
       name: "Maiden Voyage",
-      targetDistance: 1000,
-      distanceTraveled: 0,
+      targetHoldTime: 12,
+      holdTime: 0,
     },
     player: {
       x: WORLD_WIDTH * 0.5,
@@ -215,9 +216,10 @@
   function resetLevel(levelNumber = 1) {
     state.level.number = levelNumber;
     state.level.name = levelNumber === 1 ? "Maiden Voyage" : `Voyage ${levelNumber}`;
-    state.level.targetDistance = 1000 * levelNumber;
-    state.level.distanceTraveled = 0;
+    state.level.targetHoldTime = 12 + (levelNumber - 1) * 4;
+    state.level.holdTime = 0;
     state.gameStatus.pumpsCount = 0;
+    state.gameStatus.failureReason = "";
 
     state.tutorial.active = levelNumber === 1;
     state.tutorial.step = 0;
@@ -478,6 +480,53 @@
     height: 22,
   };
 
+  const END_SCREEN_BTN = {
+    x: WORLD_WIDTH * 0.5 - 95,
+    y: WORLD_HEIGHT * 0.5 + 42,
+    width: 190,
+    height: 44,
+  };
+
+  function updateLevelObjective(dt) {
+    const port = state.hearths.items[0];
+    const stbd = state.hearths.items[1];
+    if (!port || !stbd) return;
+
+    if (port.heat <= 0) {
+      state.gameStatus.phase = "gameover";
+      state.gameStatus.failureReason = "Port Hearth cooled completely!";
+      return;
+    }
+    if (stbd.heat <= 0) {
+      state.gameStatus.phase = "gameover";
+      state.gameStatus.failureReason = "Starboard Hearth cooled completely!";
+      return;
+    }
+    if (port.heat >= port.maxHeat) {
+      state.gameStatus.phase = "gameover";
+      state.gameStatus.failureReason = "Port Hearth overheated!";
+      return;
+    }
+    if (stbd.heat >= stbd.maxHeat) {
+      state.gameStatus.phase = "gameover";
+      state.gameStatus.failureReason = "Starboard Hearth overheated!";
+      return;
+    }
+
+    const bothSafe =
+      port.heat >= HEARTH_MIN_SAFE &&
+      port.heat < HEARTH_OVERHEAT &&
+      stbd.heat >= HEARTH_MIN_SAFE &&
+      stbd.heat < HEARTH_OVERHEAT;
+
+    if (bothSafe) {
+      state.level.holdTime = Math.min(state.level.targetHoldTime, state.level.holdTime + dt);
+      if (state.level.holdTime >= state.level.targetHoldTime) {
+        state.gameStatus.phase = "levelcomplete";
+      }
+    }
+  }
+
   function updateTutorial(dt) {
     if (!state.tutorial.active || state.gameStatus.phase !== "playing") {
       return;
@@ -529,6 +578,7 @@
       updateBallast(dt);
       updateConveyors(dt);
       updateTutorial(dt);
+      updateLevelObjective(dt);
     }
 
     function drawOceanBackdrop() {
@@ -999,7 +1049,7 @@
       const centerX = WORLD_WIDTH * 0.5 - centerW * 0.5;
       const progressRatio = Math.max(
         0,
-        Math.min(1, state.level.distanceTraveled / state.level.targetDistance)
+        Math.min(1, state.level.holdTime / state.level.targetHoldTime)
       );
 
       ctx.fillStyle = "rgba(10, 22, 38, 0.88)";
@@ -1026,7 +1076,7 @@
       ctx.fillStyle = "#d6c7ae";
       ctx.font = "12px Georgia, serif";
       ctx.fillText(
-        `OBJECTIVE: ${Math.floor(state.level.distanceTraveled)} / ${state.level.targetDistance}m  •  STATUS: ${state.gameStatus.phase.toUpperCase()}`,
+        `HOLD SAFE: ${state.level.holdTime.toFixed(1)} / ${state.level.targetHoldTime}s  •  ${state.gameStatus.phase.toUpperCase()}`,
         WORLD_WIDTH * 0.5,
         topY + 44
       );
@@ -1459,6 +1509,76 @@
 
       drawHud();
       drawTutorial();
+      drawEndScreen();
+    }
+
+    function drawEndScreen() {
+      const phase = state.gameStatus.phase;
+      if (phase !== "levelcomplete" && phase !== "gameover") {
+        return;
+      }
+
+      const isWin = phase === "levelcomplete";
+      const cardW = 460;
+      const cardH = 220;
+      const cardX = WORLD_WIDTH * 0.5 - cardW * 0.5;
+      const cardY = WORLD_HEIGHT * 0.5 - cardH * 0.5;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(6, 14, 26, 0.72)";
+      ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+      ctx.fillStyle = "rgba(14, 28, 48, 0.96)";
+      ctx.strokeStyle = isWin ? "#5cd68d" : "#ff6b57";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isWin ? "#f7d794" : "#ff8a7a";
+      ctx.font = "bold 28px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        isWin ? `Level ${state.level.number} Complete!` : "Voyage Failed",
+        WORLD_WIDTH * 0.5,
+        cardY + 54
+      );
+
+      ctx.fillStyle = "#f4e8d1";
+      ctx.font = "16px Georgia, serif";
+      ctx.fillText(
+        isWin
+          ? "Both hearths held steady in the safe zone."
+          : state.gameStatus.failureReason || "A forge hearth failed.",
+        WORLD_WIDTH * 0.5,
+        cardY + 102
+      );
+
+      // Action button (Continue / Retry Level)
+      ctx.fillStyle = isWin ? "#e7be6a" : "#ff7b6b";
+      ctx.strokeStyle = "#fff2c6";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(
+        END_SCREEN_BTN.x,
+        END_SCREEN_BTN.y,
+        END_SCREEN_BTN.width,
+        END_SCREEN_BTN.height,
+        8
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#1a1207";
+      ctx.font = "bold 16px Georgia, serif";
+      ctx.fillText(
+        isWin ? "Continue" : "Retry Level",
+        WORLD_WIDTH * 0.5,
+        END_SCREEN_BTN.y + END_SCREEN_BTN.height * 0.5
+      );
+      ctx.restore();
     }
 
     function gameLoop(timestamp) {
@@ -1516,11 +1636,31 @@
     });
 
     canvas.addEventListener("pointerdown", (e) => {
-      if (state.gameStatus.phase !== "playing" || input.pointerHeld) {
+      const worldPos = screenToWorld(e.clientX, e.clientY);
+
+      if (
+        (state.gameStatus.phase === "levelcomplete" || state.gameStatus.phase === "gameover") &&
+        isPointInRect(
+          worldPos.x,
+          worldPos.y,
+          END_SCREEN_BTN.x,
+          END_SCREEN_BTN.y,
+          END_SCREEN_BTN.width,
+          END_SCREEN_BTN.height
+        )
+      ) {
+        const nextLevel =
+          state.gameStatus.phase === "levelcomplete" ? state.level.number + 1 : state.level.number;
+        resetLevel(nextLevel);
+        resetPlayer();
+        resetShipSystems();
+        state.gameStatus.phase = "playing";
         return;
       }
 
-      const worldPos = screenToWorld(e.clientX, e.clientY);
+      if (state.gameStatus.phase !== "playing" || input.pointerHeld) {
+        return;
+      }
 
       if (
         state.tutorial.active &&
