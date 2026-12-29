@@ -87,6 +87,9 @@
   const BELLOWS_COOLDOWN = 0.45;
   const AIR_COST_PER_BELLOWS = 12;
   const AIR_RECOVERY_RATE = 10; // Air units per second when idle
+  const HEARTH_COOL_RATE = 4.5; // Heat units lost per second
+  const HEARTH_MIN_SAFE = 25;
+  const HEARTH_OVERHEAT = 88;
   const BELLOWS_CONTROL = {
     x: WORLD_WIDTH * 0.5 - 110,
     y: WORLD_HEIGHT - 64,
@@ -241,6 +244,7 @@
         state.air.recoveryDelay = 0.35;
         b.active = true;
         b.cooldownTimer = BELLOWS_COOLDOWN;
+        deliverAirflowToHearths(b.id);
         activatedAny = true;
       }
 
@@ -274,7 +278,27 @@
       }
     }
 
-    function updateAir(dt) {
+    function deliverAirflowToHearths(bellowsId) {
+    const isPortBellows = bellowsId === "bellows-port";
+    for (const h of state.hearths.items) {
+      const isPrimary =
+        (isPortBellows && h.id === "hearth-port") ||
+        (!isPortBellows && h.id === "hearth-starboard");
+      const heatGain = isPrimary ? 12 : 6;
+      h.heat = Math.min(h.maxHeat, h.heat + heatGain);
+    }
+  }
+
+  function updateHearths(dt) {
+    let total = 0;
+    for (const h of state.hearths.items) {
+      h.heat = Math.max(0, h.heat - HEARTH_COOL_RATE * dt);
+      total += h.heat;
+    }
+    state.hearths.totalHeat = total;
+  }
+
+  function updateAir(dt) {
       if (state.air.lowAirNoticeTimer > 0) {
         state.air.lowAirNoticeTimer = Math.max(0, state.air.lowAirNoticeTimer - dt);
       }
@@ -310,6 +334,7 @@
       state.gameStatus.elapsedTime += dt;
       updateBellows(dt);
       updateAir(dt);
+      updateHearths(dt);
     }
 
     function drawOceanBackdrop() {
@@ -790,12 +815,24 @@
         ctx.lineWidth = 3;
         ctx.strokeRect(leftX, topY, h.width, h.height);
 
-        // Glowing firebox opening
-        const flicker = 0.9 + Math.sin(t * 8 + h.x) * 0.1;
+        // Glowing firebox opening with smooth cool-blue -> warm-orange -> bright-forge transition
+        const flicker = 0.92 + Math.sin(t * 8 + h.x) * 0.08;
         const fireGrad = ctx.createRadialGradient(h.x, h.y + 12, 4, h.x, h.y + 12, 34 * flicker);
-        fireGrad.addColorStop(0, "#fff2a6");
-        fireGrad.addColorStop(0.45, "#ff7b1c");
-        fireGrad.addColorStop(1, "rgba(180, 30, 10, 0)");
+
+        if (heatRatio < 0.25) {
+          fireGrad.addColorStop(0, "#a8e6ff");
+          fireGrad.addColorStop(0.5, "#3a9bdc");
+          fireGrad.addColorStop(1, "rgba(18, 60, 110, 0)");
+        } else if (heatRatio < 0.88) {
+          fireGrad.addColorStop(0, "#ffe08a");
+          fireGrad.addColorStop(0.48, "#ff7b1c");
+          fireGrad.addColorStop(1, "rgba(180, 30, 10, 0)");
+        } else {
+          fireGrad.addColorStop(0, "#ffffff");
+          fireGrad.addColorStop(0.45, "#fff2a6");
+          fireGrad.addColorStop(0.8, "#ff8c2b");
+          fireGrad.addColorStop(1, "rgba(255, 60, 20, 0)");
+        }
 
         ctx.fillStyle = "#170b06";
         ctx.fillRect(leftX + 18, topY + 28, h.width - 36, h.height - 42);
@@ -804,11 +841,35 @@
         ctx.arc(h.x, h.y + 14, 28 * flicker, 0, Math.PI * 2);
         ctx.fill();
 
-        // Heat indicator bar above hearth
-        ctx.fillStyle = "rgba(10, 16, 24, 0.8)";
-        ctx.fillRect(leftX + 10, topY - 16, h.width - 20, 8);
-        ctx.fillStyle = heatRatio > 0.5 ? "#ff8c2b" : "#d94e34";
-        ctx.fillRect(leftX + 12, topY - 14, (h.width - 24) * heatRatio, 4);
+        // Heat indicator bar above hearth with min-safe & overheat markers
+        const barX = leftX + 6;
+        const barY = topY - 20;
+        const barW = h.width - 12;
+        ctx.fillStyle = "rgba(10, 16, 24, 0.85)";
+        ctx.fillRect(barX, barY, barW, 10);
+
+        let barColor = "#3a9bdc";
+        if (h.heat >= HEARTH_OVERHEAT) {
+          barColor = "#ff4d4d";
+        } else if (h.heat >= HEARTH_MIN_SAFE) {
+          barColor = "#ff8c2b";
+        }
+        ctx.fillStyle = barColor;
+        ctx.fillRect(barX + 2, barY + 2, (barW - 4) * heatRatio, 6);
+
+        // Threshold tick marks
+        ctx.fillStyle = "rgba(244, 232, 209, 0.7)";
+        ctx.fillRect(barX + 2 + (barW - 4) * (HEARTH_MIN_SAFE / h.maxHeat), barY, 1.5, 10);
+        ctx.fillRect(barX + 2 + (barW - 4) * (HEARTH_OVERHEAT / h.maxHeat), barY, 1.5, 10);
+
+        // Numeric temperature & status label
+        ctx.fillStyle = "#f4e8d1";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        const statusText =
+          h.heat < HEARTH_MIN_SAFE ? "COLD" : h.heat >= HEARTH_OVERHEAT ? "OVERHEAT" : "SAFE";
+        ctx.fillText(`${Math.round(h.heat)}° ${statusText}`, h.x, barY - 3);
       }
       ctx.restore();
     }
