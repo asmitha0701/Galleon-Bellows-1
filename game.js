@@ -42,6 +42,8 @@
       name: "Maiden Voyage",
       targetHoldTime: 12,
       holdTime: 0,
+      introTimer: 0,
+      hasReversed: false,
     },
     player: {
       x: WORLD_WIDTH * 0.5,
@@ -215,9 +217,12 @@
 
   function resetLevel(levelNumber = 1) {
     state.level.number = levelNumber;
-    state.level.name = levelNumber === 1 ? "Maiden Voyage" : `Voyage ${levelNumber}`;
+    state.level.name =
+      levelNumber === 1 ? "Maiden Voyage" : levelNumber === 2 ? "Rolling Tide" : `Voyage ${levelNumber}`;
     state.level.targetHoldTime = 12 + (levelNumber - 1) * 4;
     state.level.holdTime = 0;
+    state.level.introTimer = levelNumber >= 2 ? 3.5 : 0;
+    state.level.hasReversed = false;
     state.gameStatus.pumpsCount = 0;
     state.gameStatus.failureReason = "";
 
@@ -275,6 +280,7 @@
     for (const lane of state.conveyors.lanes) {
       lane.direction *= -1;
     }
+    state.level.hasReversed = true;
     state.conveyors.reversalFlashTimer = 0.8;
     showFeedback("REVERSAL! Conveyor direction flipped.", "info", 1.8);
   }
@@ -309,6 +315,12 @@
         state.gameStatus.pumpsCount += 1;
         if (state.gameStatus.pumpsCount % 3 === 0) {
           reverseConveyors();
+        } else if (
+          state.level.number >= 2 &&
+          !state.level.hasReversed &&
+          state.gameStatus.pumpsCount === 2
+        ) {
+          showFeedback("Reminder: Next pump (3rd) reverses conveyors!", "warning", 2.0);
         } else {
           showFeedback("Airflow delivered! Hearths stoked.", "success", 1.2);
         }
@@ -568,6 +580,9 @@
       }
 
       state.gameStatus.elapsedTime += dt;
+      if (state.level.introTimer > 0) {
+        state.level.introTimer = Math.max(0, state.level.introTimer - dt);
+      }
       if (state.gameStatus.feedback.timer > 0) {
         state.gameStatus.feedback.timer = Math.max(0, state.gameStatus.feedback.timer - dt);
       }
@@ -1509,7 +1524,42 @@
 
       drawHud();
       drawTutorial();
+      drawLevelIntro();
       drawEndScreen();
+    }
+
+    function drawLevelIntro() {
+      if (state.gameStatus.phase !== "playing" || state.level.introTimer <= 0) {
+        return;
+      }
+
+      ctx.save();
+      ctx.fillStyle = "rgba(10, 22, 38, 0.92)";
+      ctx.strokeStyle = "#f7d794";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(WORLD_WIDTH * 0.5 - 270, 128, 540, 62, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f7d794";
+      ctx.font = "bold 15px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        `LEVEL ${state.level.number}: ${state.level.name.toUpperCase()}`,
+        WORLD_WIDTH * 0.5,
+        148
+      );
+
+      ctx.fillStyle = "#d6c7ae";
+      ctx.font = "13px Georgia, serif";
+      ctx.fillText(
+        "Watch the moving cannon ballast. Every 3rd pump reverses conveyors!",
+        WORLD_WIDTH * 0.5,
+        170
+      );
+      ctx.restore();
     }
 
     function drawEndScreen() {
