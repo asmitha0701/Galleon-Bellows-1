@@ -80,21 +80,22 @@
 
   function createInitialBellows() {
     return [
-      { id: "bellows-port", x: 320, y: 500, active: false, charge: 0 },
-      { id: "bellows-starboard", x: 960, y: 500, active: false, charge: 0 },
+      { id: "bellows-port", x: 320, y: 520, width: 120, height: 80, active: false, compression: 0.2 },
+      { id: "bellows-starboard", x: 960, y: 520, width: 120, height: 80, active: false, compression: 0.2 },
     ];
   }
 
   function createInitialHearths() {
     return [
-      { id: "hearth-main", x: 640, y: 460, heat: 50, maxHeat: 100, fuel: 50 },
+      { id: "hearth-port", x: 480, y: 480, width: 100, height: 100, heat: 65, maxHeat: 100, fuel: 50 },
+      { id: "hearth-starboard", x: 800, y: 480, width: 100, height: 100, heat: 65, maxHeat: 100, fuel: 50 },
     ];
   }
 
   function createInitialConveyors() {
     return [
-      { id: "conveyor-left", x: 180, y: 360, width: 240, height: 24, direction: 1 },
-      { id: "conveyor-right", x: 860, y: 360, width: 240, height: 24, direction: -1 },
+      { id: "conveyor-port", x: 160, y: 360, width: 200, height: 28, direction: 1 },
+      { id: "conveyor-starboard", x: 920, y: 360, width: 200, height: 28, direction: -1 },
     ];
   }
 
@@ -176,6 +177,12 @@
       if (bubble.y < 60) {
         bubble.y = WORLD_HEIGHT - 90;
       }
+    }
+
+    // Subtle idle bellows breathing so compression/expansion is visible
+    for (let i = 0; i < state.bellows.items.length; i++) {
+      const b = state.bellows.items[i];
+      b.compression = 0.25 + 0.25 * Math.sin(state.ambient.time * 2.2 + i * Math.PI);
     }
   }
 
@@ -432,6 +439,221 @@
     ctx.restore();
   }
 
+  function drawAirBladder() {
+    const cx = 640;
+    const cy = 280;
+    const fillRatio = Math.max(0, Math.min(1, state.air.current / state.air.max));
+    const pulse = 1 + Math.sin(state.ambient.time * 2.5) * 0.025;
+    const rx = (56 + fillRatio * 18) * pulse;
+    const ry = (38 + fillRatio * 12) * pulse;
+
+    ctx.save();
+    // Leather/canvas bladder body
+    const bladderGrad = ctx.createRadialGradient(cx - 14, cy - 12, 8, cx, cy, rx);
+    bladderGrad.addColorStop(0, "#d9a96c");
+    bladderGrad.addColorStop(0.65, "#9c6b3b");
+    bladderGrad.addColorStop(1, "#5c3b1e");
+
+    ctx.fillStyle = bladderGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass strapping & top valve
+    ctx.strokeStyle = "#c99a49";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.fillStyle = "#c99a49";
+    ctx.fillRect(cx - 12, cy - ry - 10, 24, 12);
+
+    // Air level indicator bar
+    ctx.fillStyle = "rgba(10, 20, 34, 0.75)";
+    ctx.fillRect(cx - 32, cy - 6, 64, 12);
+    ctx.fillStyle = "#6ed3ff";
+    ctx.fillRect(cx - 30, cy - 4, 60 * fillRatio, 8);
+    ctx.restore();
+  }
+
+  function drawLinkedPipesAndAirflow() {
+    const t = state.ambient.time;
+    const pipeSegments = [
+      // Port bellows (320, 520) -> Port hearth (480, 480)
+      { x1: 320, y1: 520, x2: 480, y2: 520 },
+      { x1: 480, y1: 520, x2: 480, y2: 480 },
+      // Starboard bellows (960, 520) -> Starboard hearth (800, 480)
+      { x1: 960, y1: 520, x2: 800, y2: 520 },
+      { x1: 800, y1: 520, x2: 800, y2: 480 },
+      // Air bladder (640, 280) -> Port & Starboard bellows
+      { x1: 640, y1: 320, x2: 320, y2: 320 },
+      { x1: 320, y1: 320, x2: 320, y2: 480 },
+      { x1: 640, y1: 320, x2: 960, y2: 320 },
+      { x1: 960, y1: 320, x2: 960, y2: 480 },
+    ];
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Pipe outer casing
+    ctx.strokeStyle = "#53626e";
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    for (const s of pipeSegments) {
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+    }
+    ctx.stroke();
+
+    // Pipe inner highlight
+    ctx.strokeStyle = "rgba(190, 220, 240, 0.28)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Animated airflow pulses along horizontal feed pipes
+    ctx.fillStyle = "#8ce0ff";
+    const flowOffset = (t * 70) % 40;
+    for (let x = 340 + flowOffset; x < 470; x += 40) {
+      ctx.beginPath();
+      ctx.arc(x, 520, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let x = 940 - flowOffset; x > 810; x -= 40) {
+      ctx.beginPath();
+      ctx.arc(x, 520, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawBellows() {
+    ctx.save();
+    for (const b of state.bellows.items) {
+      const squeeze = b.compression * 26;
+      const topY = b.y - b.height * 0.5 + squeeze;
+      const bottomY = b.y + b.height * 0.5;
+      const leftX = b.x - b.width * 0.5;
+
+      // Accordion leather folds
+      ctx.fillStyle = "#7a4424";
+      ctx.strokeStyle = "#3d1e0d";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(leftX + 12, topY);
+      ctx.lineTo(leftX + b.width - 12, topY);
+      ctx.lineTo(leftX + b.width - 4, bottomY);
+      ctx.lineTo(leftX + 4, bottomY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Top & bottom wooden paddles
+      ctx.fillStyle = "#b87a3d";
+      ctx.fillRect(leftX, topY - 8, b.width, 10);
+      ctx.fillRect(leftX, bottomY - 4, b.width, 10);
+
+      // Brass nozzle
+      ctx.fillStyle = "#c99a49";
+      const nozzleX = b.x < 640 ? leftX + b.width : leftX - 14;
+      ctx.fillRect(nozzleX, bottomY - 16, 14, 12);
+    }
+    ctx.restore();
+  }
+
+  function drawHearths() {
+    const t = state.ambient.time;
+    ctx.save();
+    for (const h of state.hearths.items) {
+      const leftX = h.x - h.width * 0.5;
+      const topY = h.y - h.height * 0.5;
+      const heatRatio = Math.max(0, Math.min(1, h.heat / h.maxHeat));
+
+      // Iron forge housing
+      const forgeGrad = ctx.createLinearGradient(leftX, topY, leftX, topY + h.height);
+      forgeGrad.addColorStop(0, "#3b4248");
+      forgeGrad.addColorStop(1, "#1e2226");
+      ctx.fillStyle = forgeGrad;
+      ctx.fillRect(leftX, topY, h.width, h.height);
+      ctx.strokeStyle = "#6c7680";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(leftX, topY, h.width, h.height);
+
+      // Glowing firebox opening
+      const flicker = 0.9 + Math.sin(t * 8 + h.x) * 0.1;
+      const fireGrad = ctx.createRadialGradient(h.x, h.y + 12, 4, h.x, h.y + 12, 34 * flicker);
+      fireGrad.addColorStop(0, "#fff2a6");
+      fireGrad.addColorStop(0.45, "#ff7b1c");
+      fireGrad.addColorStop(1, "rgba(180, 30, 10, 0)");
+
+      ctx.fillStyle = "#170b06";
+      ctx.fillRect(leftX + 18, topY + 28, h.width - 36, h.height - 42);
+      ctx.fillStyle = fireGrad;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y + 14, 28 * flicker, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Heat indicator bar above hearth
+      ctx.fillStyle = "rgba(10, 16, 24, 0.8)";
+      ctx.fillRect(leftX + 10, topY - 16, h.width - 20, 8);
+      ctx.fillStyle = heatRatio > 0.5 ? "#ff8c2b" : "#d94e34";
+      ctx.fillRect(leftX + 12, topY - 14, (h.width - 24) * heatRatio, 4);
+    }
+    ctx.restore();
+  }
+
+  function drawConveyors() {
+    const t = state.ambient.time;
+    ctx.save();
+    for (const lane of state.conveyors.lanes) {
+      // Conveyor belt frame
+      ctx.fillStyle = "#2b333b";
+      ctx.fillRect(lane.x, lane.y, lane.width, lane.height);
+      ctx.strokeStyle = "#7a8691";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(lane.x, lane.y, lane.width, lane.height);
+
+      // Moving belt cleats
+      const offset = ((t * state.conveyors.speed * lane.direction) % 24 + 24) % 24;
+      ctx.fillStyle = "#c99a49";
+      for (let x = lane.x + offset; x < lane.x + lane.width - 4; x += 24) {
+        ctx.fillRect(x, lane.y + 4, 4, lane.height - 8);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawCannonBallast() {
+    const cx = 640 + state.ballast.tilt * 80;
+    const cy = 580;
+
+    ctx.save();
+    // Wooden rail track
+    ctx.fillStyle = "#2d1d12";
+    ctx.fillRect(520, cy + 20, 240, 10);
+
+    // Cannon carriage
+    ctx.fillStyle = "#6e4726";
+    ctx.fillRect(cx - 36, cy, 72, 22);
+
+    // Iron cannon barrel
+    const barrelGrad = ctx.createLinearGradient(cx - 42, cy - 22, cx - 42, cy + 4);
+    barrelGrad.addColorStop(0, "#5c6670");
+    barrelGrad.addColorStop(0.5, "#2f353b");
+    barrelGrad.addColorStop(1, "#181c20");
+    ctx.fillStyle = barrelGrad;
+    ctx.beginPath();
+    ctx.roundRect(cx - 42, cy - 20, 84, 24, 8);
+    ctx.fill();
+
+    // Carriage wheels
+    ctx.fillStyle = "#1c140e";
+    ctx.beginPath();
+    ctx.arc(cx - 22, cy + 22, 9, 0, Math.PI * 2);
+    ctx.arc(cx + 22, cy + 22, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function render() {
     // Clear full physical canvas
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
@@ -455,6 +677,12 @@
     drawPipesAndFittings();
     drawRopes();
     drawTimberDeck();
+    drawLinkedPipesAndAirflow();
+    drawAirBladder();
+    drawConveyors();
+    drawHearths();
+    drawBellows();
+    drawCannonBallast();
     drawBubbles();
   }
 
