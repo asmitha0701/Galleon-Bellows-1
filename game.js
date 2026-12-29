@@ -81,6 +81,11 @@
       speed: 60,
       reversalFlashTimer: 0,
     },
+    tutorial: {
+      active: false,
+      step: 0,
+      stepTimer: 0,
+    },
     ambient: {
       time: 0,
       bubbles: [],
@@ -213,6 +218,10 @@
     state.level.targetDistance = 1000 * levelNumber;
     state.level.distanceTraveled = 0;
     state.gameStatus.pumpsCount = 0;
+
+    state.tutorial.active = levelNumber === 1;
+    state.tutorial.step = 0;
+    state.tutorial.stepTimer = 0;
   }
 
   function resetGameState(nextPhase = "start") {
@@ -462,6 +471,36 @@
     }
   }
 
+  const TUTORIAL_SKIP_BTN = {
+    x: 24 + 340 - 110,
+    y: 102 + 76 - 28,
+    width: 98,
+    height: 22,
+  };
+
+  function updateTutorial(dt) {
+    if (!state.tutorial.active || state.gameStatus.phase !== "playing") {
+      return;
+    }
+
+    state.tutorial.stepTimer += dt;
+    const step = state.tutorial.step;
+
+    if (step === 0 && state.gameStatus.pumpsCount >= 1) {
+      state.tutorial.step = 1;
+      state.tutorial.stepTimer = 0;
+    } else if (step === 1 && (state.tutorial.stepTimer >= 2.8 || state.gameStatus.pumpsCount >= 2)) {
+      state.tutorial.step = 2;
+      state.tutorial.stepTimer = 0;
+    } else if (step === 2 && state.gameStatus.pumpsCount >= 2) {
+      state.tutorial.step = 3;
+      state.tutorial.stepTimer = 0;
+    } else if (step === 3 && (state.tutorial.stepTimer >= 3.5 || state.gameStatus.pumpsCount >= 3)) {
+      state.tutorial.active = false;
+      showFeedback("Tutorial complete! Keep the hearths stoked.", "success", 2.0);
+    }
+  }
+
   function updateAmbient(dt) {
       state.ambient.time += dt;
       for (const bubble of state.ambient.bubbles) {
@@ -489,6 +528,7 @@
       updateHearths(dt);
       updateBallast(dt);
       updateConveyors(dt);
+      updateTutorial(dt);
     }
 
     function drawOceanBackdrop() {
@@ -1302,7 +1342,123 @@
       drawPlayer();
       drawBubbles();
       drawBellowsControl();
+    function drawTutorial() {
+      if (!state.tutorial.active || state.gameStatus.phase !== "playing") {
+        return;
+      }
+
+      const steps = [
+        {
+          text: "1/4: Press SPACE or click a Bellows to pump air.",
+          hint: "Hint: Use SPACE or click 'PUMP BELLOWS' at the bottom.",
+          targets: [
+            { x: 254, y: 472, w: 132, h: 96 },
+            { x: 894, y: 472, w: 132, h: 96 },
+          ],
+        },
+        {
+          text: "2/4: Watch your Air Bladder gauge—each pump uses air.",
+          hint: "Hint: Air refills automatically when you pause pumping.",
+          targets: [{ x: 22, y: 14, w: 264, h: 72 }],
+        },
+        {
+          text: "3/4: Pump again to supply both linked forge hearths.",
+          hint: "Hint: Press SPACE to stoke both hearths at once.",
+          targets: [
+            { x: 424, y: 424, w: 112, h: 112 },
+            { x: 744, y: 424, w: 112, h: 112 },
+          ],
+        },
+        {
+          text: "4/4: Keep both hearths in the SAFE zone (25°–88°).",
+          hint: "Hint: Watch the top-right Hearth gauges.",
+          targets: [{ x: WORLD_WIDTH - 306, y: 14, w: 284, h: 72 }],
+        },
+      ];
+
+      const current = steps[state.tutorial.step];
+      if (!current) return;
+
+      const pulse = 0.55 + Math.abs(Math.sin(state.ambient.time * 5)) * 0.45;
+      const bounce = Math.sin(state.ambient.time * 6) * 5;
+
+      ctx.save();
+
+      // Highlighted outlines & pulsing arrows on targets
+      for (const t of current.targets) {
+        ctx.strokeStyle = `rgba(255, 215, 102, ${pulse})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(t.x, t.y, t.w, t.h, 8);
+        ctx.stroke();
+
+        // Pointing arrow above/below target
+        const arrowX = t.x + t.w * 0.5;
+        const isTopHud = t.y < 100;
+        const arrowY = isTopHud ? t.y + t.h + 16 + bounce : t.y - 16 - bounce;
+        ctx.fillStyle = "#ffd166";
+        ctx.font = "bold 18px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isTopHud ? "▲" : "▼", arrowX, arrowY);
+      }
+
+      // Friendly tutorial panel (top-left below Air HUD)
+      const panelX = 24;
+      const panelY = 102;
+      const panelW = 340;
+      const panelH = 76;
+
+      ctx.fillStyle = "rgba(10, 22, 38, 0.92)";
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(panelX, panelY, panelW, panelH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f4e8d1";
+      ctx.font = "bold 12px Georgia, serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(current.text, panelX + 12, panelY + 12);
+
+      if (state.tutorial.stepTimer > 6.0) {
+        ctx.fillStyle = "#ffd166";
+        ctx.font = "italic 11px Georgia, serif";
+        ctx.fillText(current.hint, panelX + 12, panelY + 32);
+      }
+
+      // Skip Tutorial button
+      ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.strokeStyle = "#c99a49";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(
+        TUTORIAL_SKIP_BTN.x,
+        TUTORIAL_SKIP_BTN.y,
+        TUTORIAL_SKIP_BTN.width,
+        TUTORIAL_SKIP_BTN.height,
+        4
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#d6c7ae";
+      ctx.font = "bold 11px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        "Skip Tutorial",
+        TUTORIAL_SKIP_BTN.x + TUTORIAL_SKIP_BTN.width * 0.5,
+        TUTORIAL_SKIP_BTN.y + TUTORIAL_SKIP_BTN.height * 0.5
+      );
+
+      ctx.restore();
+    }
+
       drawHud();
+      drawTutorial();
     }
 
     function gameLoop(timestamp) {
@@ -1365,6 +1521,22 @@
       }
 
       const worldPos = screenToWorld(e.clientX, e.clientY);
+
+      if (
+        state.tutorial.active &&
+        isPointInRect(
+          worldPos.x,
+          worldPos.y,
+          TUTORIAL_SKIP_BTN.x,
+          TUTORIAL_SKIP_BTN.y,
+          TUTORIAL_SKIP_BTN.width,
+          TUTORIAL_SKIP_BTN.height
+        )
+      ) {
+        state.tutorial.active = false;
+        showFeedback("Tutorial skipped.", "info", 1.2);
+        return;
+      }
 
       if (
         isPointInRect(
