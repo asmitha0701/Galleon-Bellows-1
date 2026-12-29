@@ -71,6 +71,9 @@
       tilt: 0, // -1 (port) to +1 (starboard)
       stability: 100,
       maxStability: 100,
+      phase: 0,
+      warningActive: false,
+      hitCooldown: 0,
     },
     conveyors: {
       lanes: [],
@@ -88,6 +91,8 @@
   const input = {
     spaceHeld: false,
     pointerHeld: false,
+    left: false,
+    right: false,
   };
 
   const BELLOWS_COOLDOWN = 0.45;
@@ -178,12 +183,17 @@
 
     state.ballast.tilt = 0;
     state.ballast.stability = state.ballast.maxStability;
+    state.ballast.phase = 0;
+    state.ballast.warningActive = false;
+    state.ballast.hitCooldown = 0;
 
     state.conveyors.lanes = createInitialConveyors();
     state.ambient.bubbles = createInitialBubbles();
 
     input.spaceHeld = false;
     input.pointerHeld = false;
+    input.left = false;
+    input.right = false;
   }
 
   function resetLevel(levelNumber = 1) {
@@ -349,7 +359,72 @@
       }
     }
 
-    function updateAmbient(dt) {
+    function updatePlayer(dt) {
+    let moveDir = 0;
+    if (input.left) moveDir -= 1;
+    if (input.right) moveDir += 1;
+
+    state.player.vx = moveDir * state.player.speed;
+    state.player.x += state.player.vx * dt;
+
+    // Keep player within the playable deck bounds
+    const minX = 140;
+    const maxX = WORLD_WIDTH - 140;
+    state.player.x = Math.max(minX, Math.min(maxX, state.player.x));
+  }
+
+  function updateBallast(dt) {
+    if (state.ballast.hitCooldown > 0) {
+      state.ballast.hitCooldown = Math.max(0, state.ballast.hitCooldown - dt);
+    }
+
+    // Level 1: keep ballast stationary so player can learn safely
+    if (state.level.number <= 1) {
+      state.ballast.tilt = 0;
+      state.ballast.warningActive = false;
+      return;
+    }
+
+    // Level 2+: smooth, predictable oscillation along the deck rail
+    const speed = 1.1 + (state.level.number - 2) * 0.25;
+    state.ballast.phase += speed * dt;
+    const nextTilt = Math.sin(state.ballast.phase);
+    const approachingCenter =
+      Math.abs(nextTilt) < 0.45 && Math.abs(nextTilt) < Math.abs(state.ballast.tilt);
+
+    state.ballast.tilt = nextTilt;
+    state.ballast.warningActive = approachingCenter || Math.abs(nextTilt) < 0.25;
+
+    // AABB collision check with player
+    if (state.ballast.hitCooldown <= 0) {
+      const cx = 640 + state.ballast.tilt * 180;
+      const cy = 580;
+      const cannonRect = { x: cx - 42, y: cy - 20, w: 84, h: 44 };
+      const playerRect = {
+        x: state.player.x - state.player.width * 0.5,
+        y: state.player.y - state.player.height * 0.5,
+        w: state.player.width,
+        h: state.player.height,
+      };
+
+      const overlaps =
+        playerRect.x < cannonRect.x + cannonRect.w &&
+        playerRect.x + playerRect.w > cannonRect.x &&
+        playerRect.y < cannonRect.y + cannonRect.h &&
+        playerRect.y + playerRect.h > cannonRect.y;
+
+      if (overlaps) {
+        state.ballast.hitCooldown = 1.2;
+        state.ballast.stability = Math.max(0, state.ballast.stability - 15);
+        state.air.current = Math.max(0, state.air.current - 10);
+        // Fair knockback away from cannon center
+        state.player.x += state.player.x < cx ? -55 : 55;
+        showFeedback("Hit by cannon ballast! Watch the rail.", "danger", 1.6);
+      }
+    }
+  }
+
+  function updateAmbient(dt) {
       state.ambient.time += dt;
       for (const bubble of state.ambient.bubbles) {
         bubble.y -= bubble.speed * dt;
@@ -370,9 +445,11 @@
       if (state.gameStatus.feedback.timer > 0) {
         state.gameStatus.feedback.timer = Math.max(0, state.gameStatus.feedback.timer - dt);
       }
+      updatePlayer(dt);
       updateBellows(dt);
       updateAir(dt);
       updateHearths(dt);
+      updateBallast(dt);
     }
 
     function drawOceanBackdrop() {
@@ -1041,13 +1118,28 @@
     }
 
     function drawCannonBallast() {
-      const cx = 640 + state.ballast.tilt * 80;
+      const cx = 640 + state.ballast.tilt * 180;
       const cy = 580;
 
       ctx.save();
       // Wooden rail track
       ctx.fillStyle = "#2d1d12";
-      ctx.fillRect(520, cy + 20, 240, 10);
+      ctx.fillRect(420, cy + 20, 440, 10);
+
+      // Clear warning zone before moving ballast enters critical center area
+      if (state.ballast.warningActive) {
+        const pulse = 0.35 + Math.abs(Math.sin(state.ambient.time * 8)) * 0.4;
+        ctx.fillStyle = `rgba(255, 193, 7, ${pulse * 0.35})`;
+        ctx.fillRect(540, cy - 32, 200, 62);
+        ctx.strokeStyle = `rgba(255, 193, 7, ${pulse})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(540, cy - 32, 200, 62);
+
+        ctx.fillStyle = "#ffd166";
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.fillText("⚠ BALLAST CROSSING", 640, cy - 38);
+      }
 
       // Cannon carriage
       ctx.fillStyle = "#6e4726";
@@ -1068,6 +1160,45 @@
       ctx.beginPath();
       ctx.arc(cx - 22, cy + 22, 9, 0, Math.PI * 2);
       ctx.arc(cx + 22, cy + 22, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawPlayer() {
+      if (state.gameStatus.phase !== "playing") {
+        return;
+      }
+
+      // Blink briefly during post-collision invulnerability
+      if (state.ballast.hitCooldown > 0 && Math.floor(state.ballast.hitCooldown * 10) % 2 === 0) {
+        return;
+      }
+
+      const p = state.player;
+      const x = p.x - p.width * 0.5;
+      const y = p.y - p.height * 0.5;
+
+      ctx.save();
+      // Diver/engineer coat
+      ctx.fillStyle = "#2f5d7c";
+      ctx.strokeStyle = "#f4e8d1";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x + 6, y + 20, p.width - 12, p.height - 20, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass diving helmet
+      ctx.fillStyle = "#c99a49";
+      ctx.beginPath();
+      ctx.arc(p.x, y + 14, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Helmet visor
+      ctx.fillStyle = "#8ce0ff";
+      ctx.beginPath();
+      ctx.arc(p.x, y + 14, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -1101,6 +1232,7 @@
       drawHearths();
       drawBellows();
       drawCannonBallast();
+      drawPlayer();
       drawBubbles();
       drawBellowsControl();
       drawHud();
@@ -1135,7 +1267,11 @@
     });
 
     window.addEventListener("keydown", (e) => {
-      if (e.code === "Space") {
+      if (e.code === "ArrowLeft" || e.code === "KeyA") {
+        input.left = true;
+      } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+        input.right = true;
+      } else if (e.code === "Space") {
         e.preventDefault();
         if (e.repeat || input.spaceHeld) {
           return;
@@ -1146,7 +1282,11 @@
     });
 
     window.addEventListener("keyup", (e) => {
-      if (e.code === "Space") {
+      if (e.code === "ArrowLeft" || e.code === "KeyA") {
+        input.left = false;
+      } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+        input.right = false;
+      } else if (e.code === "Space") {
         input.spaceHeld = false;
         releaseBellows();
       }
