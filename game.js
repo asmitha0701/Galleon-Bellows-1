@@ -217,8 +217,12 @@
 
   function resetLevel(levelNumber = 1) {
     state.level.number = levelNumber;
-    state.level.name =
-      levelNumber === 1 ? "Maiden Voyage" : levelNumber === 2 ? "Rolling Tide" : `Voyage ${levelNumber}`;
+    const levelNames = {
+      1: "Maiden Voyage",
+      2: "Rolling Tide",
+      3: "Abyssal Tempest",
+    };
+    state.level.name = levelNames[levelNumber] || `Voyage ${levelNumber}`;
     state.level.targetHoldTime = 12 + (levelNumber - 1) * 4;
     state.level.holdTime = 0;
     state.level.introTimer = levelNumber >= 2 ? 3.5 : 0;
@@ -1554,11 +1558,11 @@
 
       ctx.fillStyle = "#d6c7ae";
       ctx.font = "13px Georgia, serif";
-      ctx.fillText(
-        "Watch the moving cannon ballast. Every 3rd pump reverses conveyors!",
-        WORLD_WIDTH * 0.5,
-        170
-      );
+      const introText =
+        state.level.number >= 3
+          ? `FINAL CHALLENGE: Hold both hearths safe for ${state.level.targetHoldTime}s amid faster ballast!`
+          : "Watch the moving cannon ballast. Every 3rd pump reverses conveyors!";
+      ctx.fillText(introText, WORLD_WIDTH * 0.5, 170);
       ctx.restore();
     }
 
@@ -1569,6 +1573,7 @@
       }
 
       const isWin = phase === "levelcomplete";
+      const isFinalVictory = isWin && state.level.number >= 3;
       const cardW = 460;
       const cardH = 220;
       const cardX = WORLD_WIDTH * 0.5 - cardW * 0.5;
@@ -1591,7 +1596,11 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(
-        isWin ? `Level ${state.level.number} Complete!` : "Voyage Failed",
+        isFinalVictory
+          ? "Victory! Galleon Mastered!"
+          : isWin
+            ? `Level ${state.level.number} Complete!`
+            : "Voyage Failed",
         WORLD_WIDTH * 0.5,
         cardY + 54
       );
@@ -1599,9 +1608,11 @@
       ctx.fillStyle = "#f4e8d1";
       ctx.font = "16px Georgia, serif";
       ctx.fillText(
-        isWin
-          ? "Both hearths held steady in the safe zone."
-          : state.gameStatus.failureReason || "A forge hearth failed.",
+        isFinalVictory
+          ? "You conquered the Abyssal Tempest!"
+          : isWin
+            ? "Both hearths held steady in the safe zone."
+            : state.gameStatus.failureReason || "A forge hearth failed.",
         WORLD_WIDTH * 0.5,
         cardY + 102
       );
@@ -1624,7 +1635,7 @@
       ctx.fillStyle = "#1a1207";
       ctx.font = "bold 16px Georgia, serif";
       ctx.fillText(
-        isWin ? "Continue" : "Retry Level",
+        isFinalVictory ? "Play Again" : isWin ? "Continue" : "Retry Level",
         WORLD_WIDTH * 0.5,
         END_SCREEN_BTN.y + END_SCREEN_BTN.height * 0.5
       );
@@ -1700,7 +1711,11 @@
         )
       ) {
         const nextLevel =
-          state.gameStatus.phase === "levelcomplete" ? state.level.number + 1 : state.level.number;
+          state.gameStatus.phase === "levelcomplete"
+            ? state.level.number >= 3
+              ? 1
+              : state.level.number + 1
+            : state.level.number;
         resetLevel(nextLevel);
         resetPlayer();
         resetShipSystems();
