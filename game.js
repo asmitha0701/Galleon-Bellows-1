@@ -1377,6 +1377,25 @@
         );
       }
 
+      // 6. Bottom-Left: Brief Controls Panel
+      ctx.fillStyle = "rgba(10, 22, 38, 0.88)";
+      ctx.strokeStyle = "#c99a49";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(24, WORLD_HEIGHT - 56, 420, 34, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f4e8d1";
+      ctx.font = "11px Georgia, serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        "CONTROLS: [SPACE]/Click: Pump  •  [A/D] or [←/→]: Move  •  [P]: Pause  •  [R]: Restart",
+        34,
+        WORLD_HEIGHT - 39
+      );
+
       ctx.restore();
     }
 
@@ -1941,8 +1960,10 @@
           restartLevel(targetLevel);
         }
       } else if (e.code === "ArrowLeft" || e.code === "KeyA") {
+        if (state.gameStatus.phase !== "start") e.preventDefault();
         input.left = true;
       } else if (e.code === "ArrowRight" || e.code === "KeyD") {
+        if (state.gameStatus.phase !== "start") e.preventDefault();
         input.right = true;
       } else if (e.code === "Space") {
         e.preventDefault();
