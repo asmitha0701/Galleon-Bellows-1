@@ -628,6 +628,43 @@
     height: 44,
   };
 
+  const PAUSE_BTN = {
+    x: WORLD_WIDTH - 196,
+    y: WORLD_HEIGHT - 56,
+    width: 82,
+    height: 34,
+  };
+
+  const RESTART_BTN = {
+    x: WORLD_WIDTH - 106,
+    y: WORLD_HEIGHT - 56,
+    width: 82,
+    height: 34,
+  };
+
+  function togglePause() {
+    if (state.gameStatus.phase === "playing") {
+      state.gameStatus.phase = "paused";
+      input.spaceHeld = false;
+      input.pointerHeld = false;
+      input.left = false;
+      input.right = false;
+      releaseBellows();
+    } else if (state.gameStatus.phase === "paused") {
+      state.gameStatus.phase = "playing";
+    }
+  }
+
+  function restartLevel(levelNumber = state.level.number) {
+    resetLevel(levelNumber);
+    resetPlayer();
+    resetShipSystems();
+    state.gameStatus.elapsedTime = 0;
+    state.gameStatus.feedback.message = "";
+    state.gameStatus.feedback.timer = 0;
+    state.gameStatus.phase = "playing";
+  }
+
   function updateLevelObjective(dt) {
     const port = state.hearths.items[0];
     const stbd = state.hearths.items[1];
@@ -1177,7 +1214,7 @@
     }
 
     function drawHud() {
-      if (state.gameStatus.phase !== "playing") {
+      if (state.gameStatus.phase !== "playing" && state.gameStatus.phase !== "paused") {
         return;
       }
 
@@ -1313,6 +1350,31 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(state.gameStatus.feedback.message, WORLD_WIDTH * 0.5, topY + panelH + 22);
+      }
+
+      // 5. Bottom-Right: Pause & Restart controls
+      const hudButtons = [
+        { rect: PAUSE_BTN, label: state.gameStatus.phase === "paused" ? "RESUME [P]" : "PAUSE [P]" },
+        { rect: RESTART_BTN, label: "RESTART [R]" },
+      ];
+      for (const btn of hudButtons) {
+        ctx.fillStyle = "rgba(10, 22, 38, 0.9)";
+        ctx.strokeStyle = "#c99a49";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(btn.rect.x, btn.rect.y, btn.rect.width, btn.rect.height, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#f4e8d1";
+        ctx.font = "bold 11px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          btn.label,
+          btn.rect.x + btn.rect.width * 0.5,
+          btn.rect.y + btn.rect.height * 0.5
+        );
       }
 
       ctx.restore();
@@ -1680,7 +1742,42 @@
       drawHud();
       drawTutorial();
       drawLevelIntro();
+      drawPauseOverlay();
       drawEndScreen();
+    }
+
+    function drawPauseOverlay() {
+      if (state.gameStatus.phase !== "paused") {
+        return;
+      }
+
+      ctx.save();
+      ctx.fillStyle = "rgba(6, 14, 26, 0.72)";
+      ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+      const cardW = 360;
+      const cardH = 160;
+      const cardX = WORLD_WIDTH * 0.5 - cardW * 0.5;
+      const cardY = WORLD_HEIGHT * 0.5 - cardH * 0.5;
+
+      ctx.fillStyle = "rgba(14, 28, 48, 0.96)";
+      ctx.strokeStyle = "#c99a49";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f7d794";
+      ctx.font = "bold 26px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("PAUSED", WORLD_WIDTH * 0.5, cardY + 54);
+
+      ctx.fillStyle = "#d6c7ae";
+      ctx.font = "14px Georgia, serif";
+      ctx.fillText("Press P / Esc to Resume  •  Press R to Restart", WORLD_WIDTH * 0.5, cardY + 104);
+      ctx.restore();
     }
 
     function drawLevelIntro() {
@@ -1833,7 +1930,17 @@
 
     window.addEventListener("keydown", (e) => {
       initAudio();
-      if (e.code === "ArrowLeft" || e.code === "KeyA") {
+      if (e.code === "KeyP" || e.code === "Escape") {
+        if (!e.repeat) togglePause();
+      } else if (e.code === "KeyR") {
+        if (!e.repeat && state.gameStatus.phase !== "start") {
+          const targetLevel =
+            state.gameStatus.phase === "levelcomplete" && state.level.number >= 3
+              ? 1
+              : state.level.number;
+          restartLevel(targetLevel);
+        }
+      } else if (e.code === "ArrowLeft" || e.code === "KeyA") {
         input.left = true;
       } else if (e.code === "ArrowRight" || e.code === "KeyD") {
         input.right = true;
@@ -1861,6 +1968,36 @@
     canvas.addEventListener("pointerdown", (e) => {
       initAudio();
       const worldPos = screenToWorld(e.clientX, e.clientY);
+
+      if (
+        (state.gameStatus.phase === "playing" || state.gameStatus.phase === "paused") &&
+        isPointInRect(
+          worldPos.x,
+          worldPos.y,
+          PAUSE_BTN.x,
+          PAUSE_BTN.y,
+          PAUSE_BTN.width,
+          PAUSE_BTN.height
+        )
+      ) {
+        togglePause();
+        return;
+      }
+
+      if (
+        (state.gameStatus.phase === "playing" || state.gameStatus.phase === "paused") &&
+        isPointInRect(
+          worldPos.x,
+          worldPos.y,
+          RESTART_BTN.x,
+          RESTART_BTN.y,
+          RESTART_BTN.width,
+          RESTART_BTN.height
+        )
+      ) {
+        restartLevel(state.level.number);
+        return;
+      }
 
       if (
         (state.gameStatus.phase === "levelcomplete" || state.gameStatus.phase === "gameover") &&
