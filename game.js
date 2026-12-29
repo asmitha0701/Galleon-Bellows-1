@@ -78,10 +78,41 @@
   let lastTimestamp = 0;
   let animationFrameId = null;
 
+  const input = {
+    spaceHeld: false,
+    pointerHeld: false,
+  };
+
+  const BELLOWS_COOLDOWN = 0.45;
+  const BELLOWS_CONTROL = {
+    x: WORLD_WIDTH * 0.5 - 110,
+    y: WORLD_HEIGHT - 64,
+    width: 220,
+    height: 44,
+  };
+
   function createInitialBellows() {
     return [
-      { id: "bellows-port", x: 320, y: 520, width: 120, height: 80, active: false, compression: 0.2 },
-      { id: "bellows-starboard", x: 960, y: 520, width: 120, height: 80, active: false, compression: 0.2 },
+      {
+        id: "bellows-port",
+        x: 320,
+        y: 520,
+        width: 120,
+        height: 80,
+        active: false,
+        compression: 0,
+        cooldownTimer: 0,
+      },
+      {
+        id: "bellows-starboard",
+        x: 960,
+        y: 520,
+        width: 120,
+        height: 80,
+        active: false,
+        compression: 0,
+        cooldownTimer: 0,
+      },
     ];
   }
 
@@ -137,6 +168,9 @@
 
     state.conveyors.lanes = createInitialConveyors();
     state.ambient.bubbles = createInitialBubbles();
+
+    input.spaceHeld = false;
+    input.pointerHeld = false;
   }
 
   function resetLevel(levelNumber = 1) {
@@ -170,7 +204,50 @@
     view.offsetY = (view.height - WORLD_HEIGHT * view.scale) * 0.5;
   }
 
-  function updateAmbient(dt) {
+  function screenToWorld(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (clientX - rect.left - view.offsetX) / view.scale;
+    const y = (clientY - rect.top - view.offsetY) / view.scale;
+    return { x, y };
+  }
+
+  function isPointInRect(px, py, rx, ry, rw, rh) {
+    return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
+  }
+
+  function activateBellows(targetId = "all") {
+    if (state.gameStatus.phase !== "playing") {
+      return;
+    }
+
+    for (const b of state.bellows.items) {
+      if (targetId !== "all" && b.id !== targetId) {
+        continue;
+      }
+      if (b.cooldownTimer <= 0) {
+        b.active = true;
+        b.cooldownTimer = BELLOWS_COOLDOWN;
+      }
+    }
+  }
+
+  function releaseBellows() {
+    for (const b of state.bellows.items) {
+      b.active = false;
+    }
+  }
+
+  function updateBellows(dt) {
+    for (const b of state.bellows.items) {
+      if (b.cooldownTimer > 0) {
+        b.cooldownTimer = Math.max(0, b.cooldownTimer - dt);
+      }
+
+      const targetCompression = b.active ? 1 : 0;
+      const speed = b.active ? 14 : 7;
+      b.compression += (targetCompression - b.compression) * Math.min(1, speed * dt);
+    }
+  }
     state.ambient.time += dt;
     for (const bubble of state.ambient.bubbles) {
       bubble.y -= bubble.speed * dt;
@@ -179,10 +256,13 @@
       }
     }
 
-    // Subtle idle bellows breathing so compression/expansion is visible
-    for (let i = 0; i < state.bellows.items.length; i++) {
-      const b = state.bellows.items[i];
-      b.compression = 0.25 + 0.25 * Math.sin(state.ambient.time * 2.2 + i * Math.PI);
+  function updateAmbient(dt) {
+    state.ambient.time += dt;
+    for (const bubble of state.ambient.bubbles) {
+      bubble.y -= bubble.speed * dt;
+      if (bubble.y < 60) {
+        bubble.y = WORLD_HEIGHT - 90;
+      }
     }
   }
 
@@ -194,6 +274,7 @@
     }
 
     state.gameStatus.elapsedTime += dt;
+    updateBellows(dt);
   }
 
   function drawOceanBackdrop() {
@@ -548,7 +629,7 @@
       ctx.stroke();
 
       // Top & bottom wooden paddles
-      ctx.fillStyle = "#b87a3d";
+      ctx.fillStyle = b.active ? "#f7d794" : "#b87a3d";
       ctx.fillRect(leftX, topY - 8, b.width, 10);
       ctx.fillRect(leftX, bottomY - 4, b.width, 10);
 
@@ -556,7 +637,58 @@
       ctx.fillStyle = "#c99a49";
       const nozzleX = b.x < 640 ? leftX + b.width : leftX - 14;
       ctx.fillRect(nozzleX, bottomY - 16, 14, 12);
+
+      // Cooldown indicator bar under bellows
+      if (b.cooldownTimer > 0) {
+        const ratio = b.cooldownTimer / BELLOWS_COOLDOWN;
+        ctx.fillStyle = "rgba(10, 16, 24, 0.8)";
+        ctx.fillRect(leftX + 10, bottomY + 12, b.width - 20, 6);
+        ctx.fillStyle = "#6ed3ff";
+        ctx.fillRect(leftX + 12, bottomY + 13, (b.width - 24) * (1 - ratio), 4);
+      }
     }
+    ctx.restore();
+  }
+
+  function drawBellowsControl() {
+    if (state.gameStatus.phase !== "playing") {
+      return;
+    }
+
+    const anyActive = state.bellows.items.some((b) => b.active);
+    const maxCooldown = Math.max(...state.bellows.items.map((b) => b.cooldownTimer));
+    const onCooldown = maxCooldown > 0;
+    const pressOffset = anyActive ? 2 : 0;
+
+    const { x, y, width, height } = BELLOWS_CONTROL;
+
+    ctx.save();
+    ctx.fillStyle = anyActive
+      ? "#e7be6a"
+      : onCooldown
+      ? "rgba(42, 58, 76, 0.9)"
+      : "rgba(24, 42, 66, 0.92)";
+    ctx.strokeStyle = anyActive ? "#fff2c6" : "#c99a49";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y + pressOffset, width, height, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cooldown progress fill
+    if (onCooldown) {
+      const readyRatio = 1 - maxCooldown / BELLOWS_COOLDOWN;
+      ctx.fillStyle = "rgba(110, 211, 255, 0.28)";
+      ctx.beginPath();
+      ctx.roundRect(x + 2, y + pressOffset + 2, (width - 4) * readyRatio, height - 4, 6);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = anyActive ? "#1a1207" : "#f4e8d1";
+    ctx.font = "bold 15px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("PUMP BELLOWS [SPACE]", x + width * 0.5, y + pressOffset + height * 0.5);
     ctx.restore();
   }
 
@@ -684,6 +816,7 @@
     drawBellows();
     drawCannonBallast();
     drawBubbles();
+    drawBellowsControl();
   }
 
   function gameLoop(timestamp) {
@@ -712,6 +845,77 @@
   startButton.addEventListener("click", () => {
     resetGameState("playing");
     startScreen.classList.add("hidden");
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (e.repeat || input.spaceHeld) {
+        return;
+      }
+      input.spaceHeld = true;
+      activateBellows("all");
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") {
+      input.spaceHeld = false;
+      releaseBellows();
+    }
+  });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (state.gameStatus.phase !== "playing" || input.pointerHeld) {
+      return;
+    }
+
+    const worldPos = screenToWorld(e.clientX, e.clientY);
+
+    if (
+      isPointInRect(
+        worldPos.x,
+        worldPos.y,
+        BELLOWS_CONTROL.x,
+        BELLOWS_CONTROL.y,
+        BELLOWS_CONTROL.width,
+        BELLOWS_CONTROL.height
+      )
+    ) {
+      input.pointerHeld = true;
+      activateBellows("all");
+      return;
+    }
+
+    for (const b of state.bellows.items) {
+      if (
+        isPointInRect(
+          worldPos.x,
+          worldPos.y,
+          b.x - b.width * 0.5,
+          b.y - b.height * 0.5,
+          b.width,
+          b.height
+        )
+      ) {
+        input.pointerHeld = true;
+        activateBellows(b.id);
+        return;
+      }
+    }
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (input.pointerHeld) {
+      input.pointerHeld = false;
+      releaseBellows();
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    input.spaceHeld = false;
+    input.pointerHeld = false;
+    releaseBellows();
   });
 
   window.addEventListener("resize", resizeCanvas);
