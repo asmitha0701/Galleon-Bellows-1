@@ -31,6 +31,7 @@
       score: 0,
       pumpsCount: 0,
       failureReason: "",
+      endScreenLockTimer: 0,
       feedback: {
         message: "",
         tone: "info", // "info" | "success" | "warning" | "danger"
@@ -108,7 +109,35 @@
   const BELLOWS_COOLDOWN = 0.45;
   const AIR_COST_PER_BELLOWS = 12;
   const AIR_RECOVERY_RATE = 10; // Air units per second when idle
-  const HEARTH_COOL_RATE = 4.5; // Heat units lost per second
+  const LEVEL_CONFIGS = {
+    1: {
+      name: "Maiden Voyage",
+      startingAir: 100,
+      coolRate: 4.0,
+      ballastSpeed: 0,
+      targetHoldTime: 12,
+      conveyorSpeed: 55,
+      nextObjective: "Hold both hearths safe for 16s while dodging moving ballast.",
+    },
+    2: {
+      name: "Rolling Tide",
+      startingAir: 90,
+      coolRate: 4.8,
+      ballastSpeed: 1.05,
+      targetHoldTime: 16,
+      conveyorSpeed: 70,
+      nextObjective: "Hold both hearths safe for 20s amid faster ballast.",
+    },
+    3: {
+      name: "Abyssal Tempest",
+      startingAir: 85,
+      coolRate: 5.5,
+      ballastSpeed: 1.3,
+      targetHoldTime: 20,
+      conveyorSpeed: 85,
+      nextObjective: "",
+    },
+  };
   const HEARTH_MIN_SAFE = 25;
   const HEARTH_OVERHEAT = 88;
   const BELLOWS_CONTROL = {
@@ -194,7 +223,8 @@
     state.hearths.items = createInitialHearths();
     state.hearths.totalHeat = 50;
 
-    state.air.current = state.air.max;
+    const cfg = LEVEL_CONFIGS[state.level.number] || LEVEL_CONFIGS[1];
+    state.air.current = cfg.startingAir;
     state.air.recoveryDelay = 0;
     state.air.lowAirNoticeTimer = 0;
 
@@ -206,6 +236,7 @@
 
     state.conveyors.lanes = createInitialConveyors();
     state.conveyors.items = createInitialConveyorItems();
+    state.conveyors.speed = cfg.conveyorSpeed;
     state.conveyors.reversalFlashTimer = 0;
     state.ambient.bubbles = createInitialBubbles();
 
@@ -216,19 +247,16 @@
   }
 
   function resetLevel(levelNumber = 1) {
+    const cfg = LEVEL_CONFIGS[levelNumber] || LEVEL_CONFIGS[1];
     state.level.number = levelNumber;
-    const levelNames = {
-      1: "Maiden Voyage",
-      2: "Rolling Tide",
-      3: "Abyssal Tempest",
-    };
-    state.level.name = levelNames[levelNumber] || `Voyage ${levelNumber}`;
-    state.level.targetHoldTime = 12 + (levelNumber - 1) * 4;
+    state.level.name = cfg.name;
+    state.level.targetHoldTime = cfg.targetHoldTime;
     state.level.holdTime = 0;
     state.level.introTimer = levelNumber >= 2 ? 3.5 : 0;
     state.level.hasReversed = false;
     state.gameStatus.pumpsCount = 0;
     state.gameStatus.failureReason = "";
+    state.gameStatus.endScreenLockTimer = 0;
 
     state.tutorial.active = levelNumber === 1;
     state.tutorial.step = 0;
@@ -371,10 +399,11 @@
   }
 
   function updateHearths(dt) {
+    const cfg = LEVEL_CONFIGS[state.level.number] || LEVEL_CONFIGS[1];
     let total = 0;
     let anyCold = false;
     for (const h of state.hearths.items) {
-      h.heat = Math.max(0, h.heat - HEARTH_COOL_RATE * dt);
+      h.heat = Math.max(0, h.heat - cfg.coolRate * dt);
       total += h.heat;
       if (h.heat < HEARTH_MIN_SAFE) {
         anyCold = true;
@@ -423,15 +452,15 @@
     }
 
     // Level 1: keep ballast stationary so player can learn safely
-    if (state.level.number <= 1) {
+    const cfg = LEVEL_CONFIGS[state.level.number] || LEVEL_CONFIGS[1];
+    if (cfg.ballastSpeed <= 0) {
       state.ballast.tilt = 0;
       state.ballast.warningActive = false;
       return;
     }
 
     // Level 2+: smooth, predictable oscillation along the deck rail
-    const speed = 1.1 + (state.level.number - 2) * 0.25;
-    state.ballast.phase += speed * dt;
+    state.ballast.phase += cfg.ballastSpeed * dt;
     const nextTilt = Math.sin(state.ballast.phase);
     const approachingCenter =
       Math.abs(nextTilt) < 0.45 && Math.abs(nextTilt) < Math.abs(state.ballast.tilt);
@@ -511,21 +540,25 @@
     if (port.heat <= 0) {
       state.gameStatus.phase = "gameover";
       state.gameStatus.failureReason = "Port Hearth cooled completely!";
+      state.gameStatus.endScreenLockTimer = 0.6;
       return;
     }
     if (stbd.heat <= 0) {
       state.gameStatus.phase = "gameover";
       state.gameStatus.failureReason = "Starboard Hearth cooled completely!";
+      state.gameStatus.endScreenLockTimer = 0.6;
       return;
     }
     if (port.heat >= port.maxHeat) {
       state.gameStatus.phase = "gameover";
       state.gameStatus.failureReason = "Port Hearth overheated!";
+      state.gameStatus.endScreenLockTimer = 0.6;
       return;
     }
     if (stbd.heat >= stbd.maxHeat) {
       state.gameStatus.phase = "gameover";
       state.gameStatus.failureReason = "Starboard Hearth overheated!";
+      state.gameStatus.endScreenLockTimer = 0.6;
       return;
     }
 
@@ -539,6 +572,7 @@
       state.level.holdTime = Math.min(state.level.targetHoldTime, state.level.holdTime + dt);
       if (state.level.holdTime >= state.level.targetHoldTime) {
         state.gameStatus.phase = "levelcomplete";
+        state.gameStatus.endScreenLockTimer = 0.6;
       }
     }
   }
@@ -578,6 +612,10 @@
 
     function update(dt) {
       updateAmbient(dt);
+
+      if (state.gameStatus.endScreenLockTimer > 0) {
+        state.gameStatus.endScreenLockTimer = Math.max(0, state.gameStatus.endScreenLockTimer - dt);
+      }
 
       if (state.gameStatus.phase !== "playing") {
         return;
@@ -1605,17 +1643,26 @@
         cardY + 54
       );
 
+      const cfg = LEVEL_CONFIGS[state.level.number] || LEVEL_CONFIGS[1];
+      const nextCfg = LEVEL_CONFIGS[state.level.number + 1];
+
       ctx.fillStyle = "#f4e8d1";
       ctx.font = "16px Georgia, serif";
       ctx.fillText(
         isFinalVictory
           ? "You conquered the Abyssal Tempest!"
           : isWin
-            ? "Both hearths held steady in the safe zone."
+            ? `Next: Level ${state.level.number + 1} (${nextCfg ? nextCfg.name : ""})`
             : state.gameStatus.failureReason || "A forge hearth failed.",
         WORLD_WIDTH * 0.5,
-        cardY + 102
+        cardY + 94
       );
+
+      if (isWin && !isFinalVictory && cfg.nextObjective) {
+        ctx.fillStyle = "#d6c7ae";
+        ctx.font = "13px Georgia, serif";
+        ctx.fillText(cfg.nextObjective, WORLD_WIDTH * 0.5, cardY + 120);
+      }
 
       // Action button (Continue / Retry Level)
       ctx.fillStyle = isWin ? "#e7be6a" : "#ff7b6b";
@@ -1701,6 +1748,7 @@
 
       if (
         (state.gameStatus.phase === "levelcomplete" || state.gameStatus.phase === "gameover") &&
+        state.gameStatus.endScreenLockTimer <= 0 &&
         isPointInRect(
           worldPos.x,
           worldPos.y,
