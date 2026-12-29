@@ -77,7 +77,9 @@
     },
     conveyors: {
       lanes: [],
+      items: [],
       speed: 60,
+      reversalFlashTimer: 0,
     },
     ambient: {
       time: 0,
@@ -147,6 +149,13 @@
     ];
   }
 
+  function createInitialConveyorItems() {
+    return [
+      { laneId: "conveyor-port", x: 210, y: 348, width: 22, height: 18 },
+      { laneId: "conveyor-starboard", x: 1030, y: 348, width: 22, height: 18 },
+    ];
+  }
+
   function resetPlayer() {
     state.player.x = WORLD_WIDTH * 0.5;
     state.player.y = WORLD_HEIGHT * 0.65;
@@ -188,6 +197,8 @@
     state.ballast.hitCooldown = 0;
 
     state.conveyors.lanes = createInitialConveyors();
+    state.conveyors.items = createInitialConveyorItems();
+    state.conveyors.reversalFlashTimer = 0;
     state.ambient.bubbles = createInitialBubbles();
 
     input.spaceHeld = false;
@@ -201,6 +212,7 @@
     state.level.name = levelNumber === 1 ? "Maiden Voyage" : `Voyage ${levelNumber}`;
     state.level.targetDistance = 1000 * levelNumber;
     state.level.distanceTraveled = 0;
+    state.gameStatus.pumpsCount = 0;
   }
 
   function resetGameState(nextPhase = "start") {
@@ -252,7 +264,8 @@
     for (const lane of state.conveyors.lanes) {
       lane.direction *= -1;
     }
-    showFeedback("Conveyor direction reversed!", "info", 1.8);
+    state.conveyors.reversalFlashTimer = 0.8;
+    showFeedback("REVERSAL! Conveyor direction flipped.", "info", 1.8);
   }
 
   function activateBellows(targetId = "all") {
@@ -277,13 +290,17 @@
         state.air.recoveryDelay = 0.35;
         b.active = true;
         b.cooldownTimer = BELLOWS_COOLDOWN;
-        state.gameStatus.pumpsCount += 1;
         deliverAirflowToHearths(b.id);
         activatedAny = true;
       }
 
       if (activatedAny) {
-        showFeedback("Airflow delivered! Hearths stoked.", "success", 1.2);
+        state.gameStatus.pumpsCount += 1;
+        if (state.gameStatus.pumpsCount % 3 === 0) {
+          reverseConveyors();
+        } else {
+          showFeedback("Airflow delivered! Hearths stoked.", "success", 1.2);
+        }
       } else if (state.air.current < AIR_COST_PER_BELLOWS) {
         state.air.lowAirNoticeTimer = 1.6;
         showFeedback("Low air! Wait for the bladder to refill.", "danger", 1.6);
@@ -424,6 +441,27 @@
     }
   }
 
+  function updateConveyors(dt) {
+    if (state.conveyors.reversalFlashTimer > 0) {
+      state.conveyors.reversalFlashTimer = Math.max(0, state.conveyors.reversalFlashTimer - dt);
+    }
+
+    for (const item of state.conveyors.items) {
+      const lane = state.conveyors.lanes.find((l) => l.id === item.laneId);
+      if (!lane) continue;
+
+      item.x += lane.direction * state.conveyors.speed * dt;
+      const minX = lane.x + 8;
+      const maxX = lane.x + lane.width - item.width - 8;
+
+      if (item.x < minX) {
+        item.x = maxX;
+      } else if (item.x > maxX) {
+        item.x = minX;
+      }
+    }
+  }
+
   function updateAmbient(dt) {
       state.ambient.time += dt;
       for (const bubble of state.ambient.bubbles) {
@@ -450,6 +488,7 @@
       updateAir(dt);
       updateHearths(dt);
       updateBallast(dt);
+      updateConveyors(dt);
     }
 
     function drawOceanBackdrop() {
@@ -1098,13 +1137,16 @@
 
     function drawConveyors() {
       const t = state.ambient.time;
+      const isWarning = state.gameStatus.phase === "playing" && state.gameStatus.pumpsCount % 3 === 2;
+      const isFlashing = state.conveyors.reversalFlashTimer > 0;
+
       ctx.save();
       for (const lane of state.conveyors.lanes) {
         // Conveyor belt frame
-        ctx.fillStyle = "#2b333b";
+        ctx.fillStyle = isFlashing ? "#3c4b59" : "#2b333b";
         ctx.fillRect(lane.x, lane.y, lane.width, lane.height);
-        ctx.strokeStyle = "#7a8691";
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = isFlashing ? "#6ed3ff" : isWarning ? "#ffd166" : "#7a8691";
+        ctx.lineWidth = isFlashing || isWarning ? 2.5 : 2;
         ctx.strokeRect(lane.x, lane.y, lane.width, lane.height);
 
         // Moving belt cleats
@@ -1113,6 +1155,31 @@
         for (let x = lane.x + offset; x < lane.x + lane.width - 4; x += 24) {
           ctx.fillRect(x, lane.y + 4, 4, lane.height - 8);
         }
+
+        // Visible direction arrows
+        const arrowChar = lane.direction > 0 ? "▶" : "◀";
+        ctx.fillStyle = isFlashing ? "#6ed3ff" : "#f4e8d1";
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let ax = lane.x + 36; ax < lane.x + lane.width - 20; ax += 64) {
+          ctx.fillText(arrowChar, ax, lane.y + lane.height * 0.5);
+        }
+
+        if (isWarning) {
+          ctx.fillStyle = "#ffd166";
+          ctx.font = "bold 11px Georgia, serif";
+          ctx.fillText("NEXT PUMP: REVERSAL", lane.x + lane.width * 0.5, lane.y - 12);
+        }
+      }
+
+      // Supported cargo/coal crates moving along the conveyors
+      for (const item of state.conveyors.items) {
+        ctx.fillStyle = "#7a4e2a";
+        ctx.strokeStyle = "#f4e8d1";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(item.x, item.y, item.width, item.height);
+        ctx.strokeRect(item.x, item.y, item.width, item.height);
       }
       ctx.restore();
     }
