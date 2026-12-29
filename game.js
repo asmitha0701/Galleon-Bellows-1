@@ -29,6 +29,12 @@
       phase: "start", // "start" | "playing" | "paused" | "gameover"
       elapsedTime: 0,
       score: 0,
+      pumpsCount: 0,
+      feedback: {
+        message: "",
+        tone: "info", // "info" | "success" | "warning" | "danger"
+        timer: 0,
+      },
     },
     level: {
       number: 1,
@@ -191,6 +197,10 @@
     state.gameStatus.phase = nextPhase;
     state.gameStatus.elapsedTime = 0;
     state.gameStatus.score = 0;
+    state.gameStatus.pumpsCount = 0;
+    state.gameStatus.feedback.message = "";
+    state.gameStatus.feedback.tone = "info";
+    state.gameStatus.feedback.timer = 0;
 
     resetLevel(1);
     resetPlayer();
@@ -222,6 +232,19 @@
     return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
   }
 
+  function showFeedback(message, tone = "info", duration = 1.6) {
+    state.gameStatus.feedback.message = message;
+    state.gameStatus.feedback.tone = tone;
+    state.gameStatus.feedback.timer = duration;
+  }
+
+  function reverseConveyors() {
+    for (const lane of state.conveyors.lanes) {
+      lane.direction *= -1;
+    }
+    showFeedback("Conveyor direction reversed!", "info", 1.8);
+  }
+
   function activateBellows(targetId = "all") {
     if (state.gameStatus.phase !== "playing") {
       return;
@@ -244,12 +267,16 @@
         state.air.recoveryDelay = 0.35;
         b.active = true;
         b.cooldownTimer = BELLOWS_COOLDOWN;
+        state.gameStatus.pumpsCount += 1;
         deliverAirflowToHearths(b.id);
         activatedAny = true;
       }
 
-      if (!activatedAny && state.air.current < AIR_COST_PER_BELLOWS) {
+      if (activatedAny) {
+        showFeedback("Airflow delivered! Hearths stoked.", "success", 1.2);
+      } else if (state.air.current < AIR_COST_PER_BELLOWS) {
         state.air.lowAirNoticeTimer = 1.6;
+        showFeedback("Low air! Wait for the bladder to refill.", "danger", 1.6);
       }
     }
 
@@ -291,11 +318,19 @@
 
   function updateHearths(dt) {
     let total = 0;
+    let anyCold = false;
     for (const h of state.hearths.items) {
       h.heat = Math.max(0, h.heat - HEARTH_COOL_RATE * dt);
       total += h.heat;
+      if (h.heat < HEARTH_MIN_SAFE) {
+        anyCold = true;
+      }
     }
     state.hearths.totalHeat = total;
+
+    if (anyCold && state.gameStatus.feedback.timer <= 0) {
+      showFeedback("Low heat! Pump bellows to stoke hearths.", "warning", 1.5);
+    }
   }
 
   function updateAir(dt) {
@@ -332,6 +367,9 @@
       }
 
       state.gameStatus.elapsedTime += dt;
+      if (state.gameStatus.feedback.timer > 0) {
+        state.gameStatus.feedback.timer = Math.max(0, state.gameStatus.feedback.timer - dt);
+      }
       updateBellows(dt);
       updateAir(dt);
       updateHearths(dt);
@@ -762,24 +800,26 @@
       ctx.restore();
     }
 
-    function drawAirHud() {
+    function drawHud() {
       if (state.gameStatus.phase !== "playing") {
         return;
       }
 
-      const x = 32;
-      const y = 24;
-      const width = 220;
-      const height = 22;
-      const ratio = Math.max(0, Math.min(1, state.air.current / state.air.max));
-      const pct = Math.round(ratio * 100);
-
       ctx.save();
-      ctx.fillStyle = "rgba(12, 24, 40, 0.85)";
+
+      // 1. Top-Left: Air Remaining & Bellows Activation Count
+      const leftX = 24;
+      const topY = 16;
+      const leftW = 260;
+      const panelH = 68;
+      const airRatio = Math.max(0, Math.min(1, state.air.current / state.air.max));
+      const airPct = Math.round(airRatio * 100);
+
+      ctx.fillStyle = "rgba(10, 22, 38, 0.88)";
       ctx.strokeStyle = "#c99a49";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x, y, width, height + 22, 6);
+      ctx.roundRect(leftX, topY, leftW, panelH, 8);
       ctx.fill();
       ctx.stroke();
 
@@ -787,13 +827,118 @@
       ctx.font = "bold 13px Georgia, serif";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText(`AIR BLADDER: ${Math.floor(state.air.current)} / ${state.air.max} (${pct}%)`, x + 10, y + 6);
+      ctx.fillText(`AIR: ${Math.floor(state.air.current)}/${state.air.max} (${airPct}%)`, leftX + 12, topY + 8);
 
       ctx.fillStyle = "rgba(6, 14, 24, 0.9)";
-      ctx.fillRect(x + 10, y + 24, width - 20, 10);
+      ctx.fillRect(leftX + 12, topY + 27, leftW - 24, 10);
+      ctx.fillStyle = airRatio > 0.25 ? "#6ed3ff" : "#ff6b57";
+      ctx.fillRect(leftX + 13, topY + 28, (leftW - 26) * airRatio, 8);
 
-      ctx.fillStyle = ratio > 0.25 ? "#6ed3ff" : "#ff6b57";
-      ctx.fillRect(x + 11, y + 25, (width - 22) * ratio, 8);
+      ctx.fillStyle = "#d6c7ae";
+      ctx.font = "bold 12px Georgia, serif";
+      ctx.fillText(`BELLOWS PUMPS: ${state.gameStatus.pumpsCount}`, leftX + 12, topY + 44);
+
+      // 2. Top-Center: Level, Objective Progress & Game Status
+      const centerW = 340;
+      const centerX = WORLD_WIDTH * 0.5 - centerW * 0.5;
+      const progressRatio = Math.max(
+        0,
+        Math.min(1, state.level.distanceTraveled / state.level.targetDistance)
+      );
+
+      ctx.fillStyle = "rgba(10, 22, 38, 0.88)";
+      ctx.strokeStyle = "#c99a49";
+      ctx.beginPath();
+      ctx.roundRect(centerX, topY, centerW, panelH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f7d794";
+      ctx.font = "bold 14px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        `LEVEL ${state.level.number}: ${state.level.name.toUpperCase()}`,
+        WORLD_WIDTH * 0.5,
+        topY + 8
+      );
+
+      ctx.fillStyle = "rgba(6, 14, 24, 0.9)";
+      ctx.fillRect(centerX + 16, topY + 28, centerW - 32, 10);
+      ctx.fillStyle = "#5cd68d";
+      ctx.fillRect(centerX + 17, topY + 29, (centerW - 34) * progressRatio, 8);
+
+      ctx.fillStyle = "#d6c7ae";
+      ctx.font = "12px Georgia, serif";
+      ctx.fillText(
+        `OBJECTIVE: ${Math.floor(state.level.distanceTraveled)} / ${state.level.targetDistance}m  •  STATUS: ${state.gameStatus.phase.toUpperCase()}`,
+        WORLD_WIDTH * 0.5,
+        topY + 44
+      );
+
+      // 3. Top-Right: Both Hearth Temperatures
+      const rightW = 280;
+      const rightX = WORLD_WIDTH - rightW - 24;
+
+      ctx.fillStyle = "rgba(10, 22, 38, 0.88)";
+      ctx.strokeStyle = "#c99a49";
+      ctx.beginPath();
+      ctx.roundRect(rightX, topY, rightW, panelH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      const portHearth = state.hearths.items[0];
+      const stbdHearth = state.hearths.items[1];
+      const hearthRows = [
+        { label: "PORT HEARTH", hearth: portHearth, yOffset: 12 },
+        { label: "STBD HEARTH", hearth: stbdHearth, yOffset: 40 },
+      ];
+
+      for (const row of hearthRows) {
+        if (!row.hearth) continue;
+        const ratio = Math.max(0, Math.min(1, row.hearth.heat / row.hearth.maxHeat));
+        const color =
+          row.hearth.heat >= HEARTH_OVERHEAT
+            ? "#ff4d4d"
+            : row.hearth.heat >= HEARTH_MIN_SAFE
+              ? "#ff8c2b"
+              : "#3a9bdc";
+
+        ctx.fillStyle = "#f4e8d1";
+        ctx.font = "bold 12px Georgia, serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`${row.label}: ${Math.round(row.hearth.heat)}°`, rightX + 12, topY + row.yOffset);
+
+        ctx.fillStyle = "rgba(6, 14, 24, 0.9)";
+        ctx.fillRect(rightX + 148, topY + row.yOffset + 2, 118, 10);
+        ctx.fillStyle = color;
+        ctx.fillRect(rightX + 149, topY + row.yOffset + 3, 116 * ratio, 8);
+      }
+
+      // 4. Short Feedback Banner (below center HUD, clear of machinery)
+      if (state.gameStatus.feedback.timer > 0 && state.gameStatus.feedback.message) {
+        const toneColors = {
+          info: "#6ed3ff",
+          success: "#7ee8a2",
+          warning: "#ffd166",
+          danger: "#ff7b6b",
+        };
+        const bannerColor = toneColors[state.gameStatus.feedback.tone] || "#f4e8d1";
+
+        ctx.fillStyle = "rgba(8, 18, 32, 0.9)";
+        ctx.strokeStyle = bannerColor;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(WORLD_WIDTH * 0.5 - 210, topY + panelH + 8, 420, 28, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = bannerColor;
+        ctx.font = "bold 13px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(state.gameStatus.feedback.message, WORLD_WIDTH * 0.5, topY + panelH + 22);
+      }
+
       ctx.restore();
     }
 
@@ -958,7 +1103,7 @@
       drawCannonBallast();
       drawBubbles();
       drawBellowsControl();
-      drawAirHud();
+      drawHud();
     }
 
     function gameLoop(timestamp) {
